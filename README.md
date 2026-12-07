@@ -63,6 +63,24 @@ description:
 Colors use `0xRRGGBB` or `0xRRGGBBAA` notation (no quotes needed). `#RRGGBB` also
 works but requires quotes in YAML since `#` starts a comment.
 
+### paths
+
+`image` and `description.text` are resolved relative to the directory that
+holds `config.yaml` (`repos/myproject/` here, `.tivoli/` for upstream repos).
+In a local config they can also be absolute, or point outside the directory:
+
+```yaml
+image: ./image.webp                     # next to config.yaml
+image: ../shared/banner.png             # elsewhere in repos/
+image: /home/you/pictures/project.jpg   # absolute
+```
+
+The image must be a `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp` or `.svg` file.
+If `image` is not set, or the file does not exist, the first image file in the
+config directory (alphabetically) is used; with no image at all the repo is
+skipped. If the description file cannot be read, a warning is printed and the
+slide has no description.
+
 ## upstream repos
 
 A repo on another site can advertise its own slide by adding a `.tivoli/`
@@ -92,6 +110,19 @@ Tivoli does a shallow sparse clone of the upstream repo, reads
 `.tivoli/config.yaml`, and uses it as the full slide config. The `url` in the
 stub is always authoritative; `order` in the stub overrides the upstream value
 if set.
+
+Paths in an upstream config are more restricted, since the config comes from
+someone else's repo:
+
+- they must be relative; absolute paths are rejected
+- they may leave `.tivoli/` (e.g. `../docs/summary.md`; tivoli adds that
+  directory to the sparse checkout) but must stay inside the repo, and not
+  inside `.git/`
+- symlinks must also resolve to a file inside the repo
+
+A config that breaks these rules is skipped with a warning. Raw HTML in an
+upstream `description.md` is dropped (Markdown formatting still works), and
+font, colour, style and size values must each be a single CSS value.
 
 ## build and run
 
