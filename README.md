@@ -1,7 +1,6 @@
 # tivoli
 
 ![CI](https://github.com/awkward-crow/tivoli/actions/workflows/ci.yml/badge.svg)
-[![Go Report Card](https://goreportcard.com/badge/github.com/awkward-crow/tivoli)](https://goreportcard.com/report/github.com/awkward-crow/tivoli)
 
 A Go static site generator that produces a single-page carousel for showcasing
 GitHub repos. Works on mobile and desktop. No npm, no framework.
@@ -158,7 +157,7 @@ python3 -m http.server 8080 --directory site
 
 ## deploy
 
-Upload the `site/` directory to any static host — Netlify, GitHub Pages, Vercel, [surge](https://surge.sh), etc.
+Upload the `site/` directory to any static host — Netlify, GitHub Pages, Vercel etc.
 
 ## acknowledgements
 

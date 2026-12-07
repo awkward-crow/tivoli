@@ -11,6 +11,20 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+func mustWrite(t *testing.T, path string, data []byte, perm os.FileMode) {
+	t.Helper()
+	if err := os.WriteFile(path, data, perm); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func mustMkdirAll(t *testing.T, path string, perm os.FileMode) {
+	t.Helper()
+	if err := os.MkdirAll(path, perm); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // ── Color ──────────────────────────────────────────────────────────────────
 
 func TestColorUnmarshal(t *testing.T) {
@@ -186,9 +200,9 @@ description:
   fg: 0x222222
   bg: 0xf0f0f2
 `
-	os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(cfg), 0o644)
-	os.WriteFile(filepath.Join(dir, "img.png"), []byte("PNG"), 0o644)
-	os.WriteFile(filepath.Join(dir, "desc.md"), []byte("hello **world**"), 0o644)
+	mustWrite(t, filepath.Join(dir, "config.yaml"), []byte(cfg), 0o644)
+	mustWrite(t, filepath.Join(dir, "img.png"), []byte("PNG"), 0o644)
+	mustWrite(t, filepath.Join(dir, "desc.md"), []byte("hello **world**"), 0o644)
 
 	repo, err := loadRepo(base, "myproject")
 	if err != nil {
@@ -302,16 +316,16 @@ func makeRemote(t *testing.T, files map[string]string) string {
 
 // loadStub writes a stub config pointing at url and calls loadRepo with
 // TMPDIR redirected, returning the result and the temp dir used for clones.
-func loadStub(t *testing.T, url string) (Repo, error, string) {
+func loadStub(t *testing.T, url string) (Repo, string, error) {
 	t.Helper()
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
 	base := t.TempDir()
 	dir := filepath.Join(base, "stub")
-	os.Mkdir(dir, 0o755)
-	os.WriteFile(filepath.Join(dir, "config.yaml"), []byte("url: "+url+"\n"), 0o644)
+	mustMkdirAll(t, dir, 0o755)
+	mustWrite(t, filepath.Join(dir, "config.yaml"), []byte("url: "+url+"\n"), 0o644)
 	r, err := loadRepo(base, "stub")
-	return r, err, tmp
+	return r, tmp, err
 }
 
 const remoteCfg = `
@@ -330,11 +344,11 @@ func TestLoadRepoRemote(t *testing.T) {
 		".tivoli/shot.png":    "PNG",
 		"docs/desc.md":        "hello <script>alert(1)</script>",
 	})
-	r, err, _ := loadStub(t, url)
+	r, _, err := loadStub(t, url)
 	if err != nil {
 		t.Fatalf("loadRepo: %v", err)
 	}
-	defer os.RemoveAll(r.tempDir)
+	t.Cleanup(func() { _ = os.RemoveAll(r.tempDir) })
 	if r.TitleText != "Remote" || r.ImagePath != "img/stub.png" {
 		t.Errorf("unexpected repo: %+v", r)
 	}
@@ -345,7 +359,7 @@ func TestLoadRepoRemote(t *testing.T) {
 
 func TestLoadRepoRemoteRejected(t *testing.T) {
 	secret := filepath.Join(t.TempDir(), "secret.png")
-	os.WriteFile(secret, []byte("SECRET"), 0o644)
+	mustWrite(t, secret, []byte("SECRET"), 0o644)
 
 	cases := map[string]map[string]string{
 		"absolute image": {
@@ -374,9 +388,9 @@ func TestLoadRepoRemoteRejected(t *testing.T) {
 	}
 	for name, files := range cases {
 		t.Run(name, func(t *testing.T) {
-			r, err, tmp := loadStub(t, makeRemote(t, files))
+			r, tmp, err := loadStub(t, makeRemote(t, files))
 			if err == nil {
-				os.RemoveAll(r.tempDir)
+				_ = os.RemoveAll(r.tempDir)
 				t.Fatalf("loadRepo succeeded, want error (imageSrc=%q)", r.imageSrc)
 			}
 			// The clone must be removed when loading fails.
@@ -392,11 +406,11 @@ func TestLoadRepoRemoteRejected(t *testing.T) {
 func writeRepo(t *testing.T, base, name, extra string) {
 	t.Helper()
 	dir := filepath.Join(base, name)
-	os.MkdirAll(dir, 0o755)
+	mustMkdirAll(t, dir, 0o755)
 	cfg := "title:\n  text: " + name + "\nurl: https://example.com\n" +
 		"description:\n  fg: 0x000000\n  bg: 0xffffff\n" + extra
-	os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(cfg), 0o644)
-	os.WriteFile(filepath.Join(dir, "img.png"), []byte("PNG"), 0o644)
+	mustWrite(t, filepath.Join(dir, "config.yaml"), []byte(cfg), 0o644)
+	mustWrite(t, filepath.Join(dir, "img.png"), []byte("PNG"), 0o644)
 }
 
 func TestLoadReposOrder(t *testing.T) {
@@ -423,9 +437,9 @@ func TestStaleImages(t *testing.T) {
 	setup := func() string {
 		dir := t.TempDir()
 		for _, n := range []string{"keep.png", "old.webp", "notes.txt"} {
-			os.WriteFile(filepath.Join(dir, n), []byte("x"), 0o644)
+			mustWrite(t, filepath.Join(dir, n), []byte("x"), 0o644)
 		}
-		os.Mkdir(filepath.Join(dir, "sub"), 0o755)
+		mustMkdirAll(t, filepath.Join(dir, "sub"), 0o755)
 		return dir
 	}
 	list := func(dir string) string {
@@ -460,7 +474,7 @@ func TestRunNoImageURLWhenCopyFails(t *testing.T) {
 	writeRepo(t, base, "proj", "")
 	out := t.TempDir()
 	// Make the image destination a directory so the copy fails.
-	os.MkdirAll(filepath.Join(out, "img", "proj.png"), 0o755)
+	mustMkdirAll(t, filepath.Join(out, "img", "proj.png"), 0o755)
 	if err := run(base, out, false); err != nil {
 		t.Fatal(err)
 	}

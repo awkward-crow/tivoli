@@ -320,19 +320,19 @@ func fetchRemoteRepo(repoURL string) (string, error) {
 	}
 	if err := run("git", "clone", "--depth=1", "--filter=blob:none",
 		"--no-checkout", "--quiet", "--", repoURL, tmp); err != nil {
-		os.RemoveAll(tmp)
+		_ = os.RemoveAll(tmp)
 		return "", fmt.Errorf("git clone: %w", err)
 	}
 	if err := run("git", "-C", tmp, "sparse-checkout", "init", "--cone"); err != nil {
-		os.RemoveAll(tmp)
+		_ = os.RemoveAll(tmp)
 		return "", fmt.Errorf("git sparse-checkout init: %w", err)
 	}
 	if err := run("git", "-C", tmp, "sparse-checkout", "set", ".tivoli"); err != nil {
-		os.RemoveAll(tmp)
+		_ = os.RemoveAll(tmp)
 		return "", fmt.Errorf("git sparse-checkout set: %w", err)
 	}
 	if err := run("git", "-C", tmp, "checkout"); err != nil {
-		os.RemoveAll(tmp)
+		_ = os.RemoveAll(tmp)
 		return "", fmt.Errorf("git checkout: %w", err)
 	}
 	return tmp, nil
@@ -390,7 +390,7 @@ func loadRepo(base, name string) (r Repo, err error) {
 	var tempDir string
 	defer func() {
 		if err != nil && tempDir != "" {
-			os.RemoveAll(tempDir)
+			_ = os.RemoveAll(tempDir)
 		}
 	}()
 
@@ -687,7 +687,7 @@ func run(reposDir, outDir string, prune bool) error {
 	defer func() {
 		for _, r := range repos {
 			if r.tempDir != "" {
-				os.RemoveAll(r.tempDir)
+				_ = os.RemoveAll(r.tempDir)
 			}
 		}
 	}()
@@ -744,7 +744,7 @@ func run(reposDir, outDir string, prune bool) error {
 		DescJSON: template.JS(descJSONBytes),
 	}
 	if err := tmpl.Execute(f, data); err != nil {
-		f.Close()
+		_ = f.Close()
 		return fmt.Errorf("rendering template: %w", err)
 	}
 	if err := f.Close(); err != nil {
@@ -765,14 +765,16 @@ func copyFile(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	defer in.Close()
+	defer func() { _ = in.Close() }() // read-only: close errors don't matter
 	out, err := os.Create(dst)
 	if err != nil {
 		return err
 	}
-	defer out.Close()
-	_, err = io.Copy(out, in)
-	return err
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		return err
+	}
+	return out.Close()
 }
 
 // staleImages finds image files in imgDir that no repo in this build uses,
