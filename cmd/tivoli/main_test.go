@@ -386,3 +386,86 @@ func TestLoadRepoRemoteRejected(t *testing.T) {
 		})
 	}
 }
+
+// ── Item 5 fixes ───────────────────────────────────────────────────────────
+
+func writeRepo(t *testing.T, base, name, extra string) {
+	t.Helper()
+	dir := filepath.Join(base, name)
+	os.MkdirAll(dir, 0o755)
+	cfg := "title:\n  text: " + name + "\nurl: https://example.com\n" +
+		"description:\n  fg: 0x000000\n  bg: 0xffffff\n" + extra
+	os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(cfg), 0o644)
+	os.WriteFile(filepath.Join(dir, "img.png"), []byte("PNG"), 0o644)
+}
+
+func TestLoadReposOrder(t *testing.T) {
+	base := t.TempDir()
+	writeRepo(t, base, "a-unset", "")
+	writeRepo(t, base, "b-one", "order: 1\n")
+	writeRepo(t, base, "c-zero", "order: 0\n")
+	writeRepo(t, base, "d-neg", "order: -1\n")
+	repos, err := loadRepos(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, r := range repos {
+		got = append(got, r.DirName)
+	}
+	want := "d-neg c-zero b-one a-unset"
+	if strings.Join(got, " ") != want {
+		t.Errorf("order: got %v, want %s", got, want)
+	}
+}
+
+func TestStaleImages(t *testing.T) {
+	setup := func() string {
+		dir := t.TempDir()
+		for _, n := range []string{"keep.png", "old.webp", "notes.txt"} {
+			os.WriteFile(filepath.Join(dir, n), []byte("x"), 0o644)
+		}
+		os.Mkdir(filepath.Join(dir, "sub"), 0o755)
+		return dir
+	}
+	list := func(dir string) string {
+		var names []string
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		return strings.Join(names, " ")
+	}
+	repos := []Repo{{ImagePath: "img/keep.png"}, {ImagePath: ""}}
+
+	dir := setup()
+	if err := staleImages(dir, repos, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := list(dir); got != "keep.png notes.txt old.webp sub" {
+		t.Errorf("without prune, files changed: %s", got)
+	}
+
+	dir = setup()
+	if err := staleImages(dir, repos, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := list(dir); got != "keep.png notes.txt sub" {
+		t.Errorf("with prune, left: %s", got)
+	}
+}
+
+func TestRunNoImageURLWhenCopyFails(t *testing.T) {
+	base := t.TempDir()
+	writeRepo(t, base, "proj", "")
+	out := t.TempDir()
+	// Make the image destination a directory so the copy fails.
+	os.MkdirAll(filepath.Join(out, "img", "proj.png"), 0o755)
+	if err := run(base, out, false); err != nil {
+		t.Fatal(err)
+	}
+	html, _ := os.ReadFile(filepath.Join(out, "index.html"))
+	if strings.Contains(string(html), "url(") {
+		t.Errorf("index.html has a background url despite failed copy")
+	}
+}

@@ -105,7 +105,7 @@ type rawConfig struct {
 	Image imageCfg `yaml:"image"`
 	Desc  descCfg  `yaml:"description"`
 	URL   string   `yaml:"url"`
-	Order int      `yaml:"order"`
+	Order *int     `yaml:"order"` // nil when not set; 0 is a valid order
 	Theme string   `yaml:"theme"` // "light" or "dark" (default "dark")
 }
 
@@ -115,6 +115,7 @@ type rawConfig struct {
 type Repo struct {
 	DirName       string
 	Order         int
+	hasOrder      bool // Order was set in config
 	URL           string
 	Theme         string // "light" or "dark"
 	ImagePath     string // destination path within site/, e.g. "img/myproject.webp"
@@ -366,16 +367,16 @@ func loadRepos(dir string) ([]Repo, error) {
 		repos = append(repos, r)
 	}
 	sort.SliceStable(repos, func(i, j int) bool {
-		oi, oj := repos[i].Order, repos[j].Order
+		ri, rj := repos[i], repos[j]
 		switch {
-		case oi == 0 && oj == 0:
-			return repos[i].DirName < repos[j].DirName
-		case oi == 0:
+		case !ri.hasOrder && !rj.hasOrder:
+			return ri.DirName < rj.DirName
+		case !ri.hasOrder:
 			return false
-		case oj == 0:
+		case !rj.hasOrder:
 			return true
 		default:
-			return oi < oj
+			return ri.Order < rj.Order
 		}
 	})
 	return repos, nil
@@ -438,7 +439,7 @@ func loadRepo(base, name string) (r Repo, err error) {
 			return Repo{}, fmt.Errorf("parsing remote .tivoli/config.yaml: %w", err)
 		}
 		remoteCfg.URL = cfg.URL // stub URL is authoritative
-		if localOrder != 0 {
+		if localOrder != nil {
 			remoteCfg.Order = localOrder
 		}
 		cfg = remoteCfg
@@ -582,7 +583,6 @@ func loadRepo(base, name string) (r Repo, err error) {
 
 	r = Repo{
 		DirName:    name,
-		Order:      cfg.Order,
 		URL:        cfg.URL,
 		Theme:      theme,
 		TitleText:  cfg.Title.Text,
@@ -595,6 +595,9 @@ func loadRepo(base, name string) (r Repo, err error) {
 		tempDir:    tempDir,
 	}
 
+	if cfg.Order != nil {
+		r.Order, r.hasOrder = *cfg.Order, true
+	}
 	r.ImageSize = orStr(cfg.Image.Size, "cover")
 	r.ImagePosition = orStr(cfg.Image.Position, "center")
 
@@ -651,8 +654,8 @@ func loadRepo(base, name string) (r Repo, err error) {
 	if descSrc != "" {
 		fmt.Printf("  desc:    %s\n", displayPath(descSrc, repoRoot))
 	}
-	if isRemote && localOrder != 0 {
-		fmt.Printf("  order:   %d (local)\n", localOrder)
+	if isRemote && localOrder != nil {
+		fmt.Printf("  order:   %d (local)\n", *localOrder)
 	}
 	fmt.Println()
 
@@ -664,20 +667,21 @@ func loadRepo(base, name string) (r Repo, err error) {
 func main() {
 	reposDir := flag.String("repos", "repos", "directory of repo configs")
 	outDir := flag.String("out", "site", "output directory")
+	prune := flag.Bool("prune", false, "delete images in DIR/img that no repo uses (default: only list them)")
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: tivoli [-repos DIR] [-out DIR]\n\n")
+		fmt.Fprintf(os.Stderr, "usage: tivoli [-repos DIR] [-out DIR] [-prune]\n\n")
 		fmt.Fprintf(os.Stderr, "Generates a single-page carousel site from a directory of repo configs.\n\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
 
-	if err := run(*reposDir, *outDir); err != nil {
+	if err := run(*reposDir, *outDir, *prune); err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-func run(reposDir, outDir string) error {
+func run(reposDir, outDir string, prune bool) error {
 	repos, err := loadRepos(reposDir)
 	// Remove remote clones however the build ends.
 	defer func() {
@@ -707,6 +711,9 @@ func run(reposDir, outDir string) error {
 			fmt.Fprintf(os.Stderr, "warning: skipping image for %s: %v\n", r.DirName, err)
 			repos[i].ImagePath = ""
 		}
+	}
+	if err := staleImages(filepath.Join(outDir, "img"), repos, prune); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: checking for unused images: %v\n", err)
 	}
 
 	if err := copyEmbedDir(assets, "static", outDir); err != nil {
@@ -766,6 +773,44 @@ func copyFile(src, dst string) error {
 	defer out.Close()
 	_, err = io.Copy(out, in)
 	return err
+}
+
+// staleImages finds image files in imgDir that no repo in this build uses,
+// e.g. left over from a repo that was removed or renamed.  It lists them, and
+// deletes them only when prune is set: imgDir may hold the only copy.
+func staleImages(imgDir string, repos []Repo, prune bool) error {
+	keep := map[string]bool{}
+	for _, r := range repos {
+		if r.ImagePath != "" {
+			keep[filepath.Base(r.ImagePath)] = true
+		}
+	}
+	entries, err := os.ReadDir(imgDir)
+	if err != nil {
+		return err
+	}
+	var unused []string
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || keep[name] || !imageExts[strings.ToLower(filepath.Ext(name))] {
+			continue
+		}
+		if prune {
+			if err := os.Remove(filepath.Join(imgDir, name)); err != nil {
+				return err
+			}
+			fmt.Printf("removed unused image img/%s\n", name)
+			continue
+		}
+		unused = append(unused, name)
+	}
+	if len(unused) > 0 {
+		fmt.Fprintf(os.Stderr, "note: %d image(s) in %s not used by any repo (run with -prune to delete):\n", len(unused), imgDir)
+		for _, n := range unused {
+			fmt.Fprintf(os.Stderr, "  img/%s\n", n)
+		}
+	}
+	return nil
 }
 
 func copyEmbedDir(fsys embed.FS, src, dst string) error {

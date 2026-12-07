@@ -10,7 +10,7 @@
   <div class="carousel" id="carousel" data-theme="{{(index .Repos 0).Theme}}">
     <div class="carousel-track" id="track">
       {{range $i, $r := .Repos}}
-      <section class="slide" data-index="{{$i}}" data-theme="{{$r.Theme}}" style="background-image: url('{{$r.ImagePath}}'); background-size: {{$r.ImageSize}}; background-position: {{$r.ImagePosition}}; background-repeat: no-repeat">
+      <section class="slide" data-index="{{$i}}" data-theme="{{$r.Theme}}" style="{{if $r.ImagePath}}background-image: url('{{$r.ImagePath}}'); {{end}}background-size: {{$r.ImageSize}}; background-position: {{$r.ImagePosition}}; background-repeat: no-repeat">
         <div class="slide-content">
           <h2 class="slide-title" style="{{$r.TitleStyle}}">
             <a href="{{$r.URL}}" target="_blank" rel="noopener noreferrer">{{$r.TitleText}}</a>
