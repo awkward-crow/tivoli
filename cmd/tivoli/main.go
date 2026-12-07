@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/extension"
@@ -195,14 +196,43 @@ func orStr(s, fallback string) string {
 	return s
 }
 
-var md = goldmark.New(
-	goldmark.WithExtensions(extension.GFM),
-	goldmark.WithRendererOptions(html.WithUnsafe()),
+// cssValueOK reports whether s can be spliced into an inline style as a
+// single property value: no declaration separators, braces, escapes,
+// comments or resource-loading functions.
+func cssValueOK(s string) bool {
+	for _, c := range s {
+		if unicode.IsLetter(c) || unicode.IsDigit(c) || strings.ContainsRune(" #,.%()-+*/\"'_", c) {
+			continue
+		}
+		return false
+	}
+	l := strings.ToLower(s)
+	for _, bad := range []string{"/*", "url(", "image(", "image-set(", "src(", "expression("} {
+		if strings.Contains(l, bad) {
+			return false
+		}
+	}
+	return true
+}
+
+// mdTrusted renders raw HTML embedded in Markdown; it is only used for local
+// descriptions.  mdSafe (goldmark's default) drops raw HTML and dangerous
+// link URLs, and is used for descriptions fetched from remote repos.
+var (
+	mdTrusted = goldmark.New(
+		goldmark.WithExtensions(extension.GFM),
+		goldmark.WithRendererOptions(html.WithUnsafe()),
+	)
+	mdSafe = goldmark.New(goldmark.WithExtensions(extension.GFM))
 )
 
-func renderMarkdown(s string) template.HTML {
+func renderMarkdown(s string, trusted bool) template.HTML {
 	if s == "" {
 		return ""
+	}
+	md := mdSafe
+	if trusted {
+		md = mdTrusted
 	}
 	var b strings.Builder
 	if err := md.Convert([]byte(s), &b); err != nil {
@@ -217,15 +247,52 @@ func isWithinDir(dirPath, absPath string) bool {
 	if err != nil {
 		return false
 	}
-	return !strings.HasPrefix(rel, "..")
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// inRepo reports whether absPath is inside repoRoot and not inside its .git
+// directory (which may hold credentials in the remote URL).
+func inRepo(repoRoot, absPath string) bool {
+	return isWithinDir(repoRoot, absPath) && !isWithinDir(filepath.Join(repoRoot, ".git"), absPath)
+}
+
+// resolveRemotePath resolves p, taken from a remote repo's config, relative
+// to dir.  Absolute paths and paths that leave repoRoot are rejected, so a
+// remote config cannot pull arbitrary local files into the site.
+func resolveRemotePath(repoRoot, dir, p string) (string, error) {
+	if filepath.IsAbs(p) {
+		return "", fmt.Errorf("%s: absolute paths are not allowed in remote configs", p)
+	}
+	abs := filepath.Clean(filepath.Join(dir, p))
+	if !inRepo(repoRoot, abs) {
+		return "", fmt.Errorf("%s: path is outside the repository", p)
+	}
+	return abs, nil
+}
+
+// checkRealPath verifies that p, after following symlinks, is still inside
+// repoRoot.  A remote repo can commit symlinks pointing anywhere.
+func checkRealPath(repoRoot, p string) error {
+	realRoot, err := filepath.EvalSymlinks(repoRoot)
+	if err != nil {
+		return err
+	}
+	real, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return err
+	}
+	if !inRepo(realRoot, real) {
+		return fmt.Errorf("%s: symlink points outside the repository", p)
+	}
+	return nil
 }
 
 // displayPath returns a concise path for logging.
 // If path lives inside repoRoot it is shown relative to repoRoot;
 // otherwise it is shown relative to the current working directory.
 func displayPath(path, repoRoot string) string {
-	if repoRoot != "" {
-		if rel, err := filepath.Rel(repoRoot, path); err == nil && !strings.HasPrefix(rel, "..") {
+	if repoRoot != "" && isWithinDir(repoRoot, path) {
+		if rel, err := filepath.Rel(repoRoot, path); err == nil {
 			return rel
 		}
 	}
@@ -251,7 +318,7 @@ func fetchRemoteRepo(repoURL string) (string, error) {
 		return cmd.Run()
 	}
 	if err := run("git", "clone", "--depth=1", "--filter=blob:none",
-		"--no-checkout", "--quiet", repoURL, tmp); err != nil {
+		"--no-checkout", "--quiet", "--", repoURL, tmp); err != nil {
 		os.RemoveAll(tmp)
 		return "", fmt.Errorf("git clone: %w", err)
 	}
@@ -273,7 +340,7 @@ func fetchRemoteRepo(repoURL string) (string, error) {
 // expandSparseCone adds extra directories to the sparse checkout and
 // re-materialises them so that files outside .tivoli/ can be read.
 func expandSparseCone(repoDir string, dirs []string) error {
-	args := append([]string{"-C", repoDir, "sparse-checkout", "add"}, dirs...)
+	args := append([]string{"-C", repoDir, "sparse-checkout", "add", "--"}, dirs...)
 	cmd := exec.Command("git", args...)
 	cmd.Stderr = os.Stderr
 	return cmd.Run()
@@ -314,8 +381,17 @@ func loadRepos(dir string) ([]Repo, error) {
 	return repos, nil
 }
 
-func loadRepo(base, name string) (Repo, error) {
+func loadRepo(base, name string) (r Repo, err error) {
 	localDir := filepath.Join(base, name)
+
+	// A remote clone is handed to the caller on success (Repo.tempDir) and
+	// removed here on any error.
+	var tempDir string
+	defer func() {
+		if err != nil && tempDir != "" {
+			os.RemoveAll(tempDir)
+		}
+	}()
 
 	cfgData, err := os.ReadFile(filepath.Join(localDir, "config.yaml"))
 	if err != nil {
@@ -333,8 +409,7 @@ func loadRepo(base, name string) (Repo, error) {
 
 	isRemote := false
 	localOrder := cfg.Order // preserved for possible override
-	var tempDir string
-	dir := localDir // base dir for resolving relative paths in config
+	dir := localDir         // base dir for resolving relative paths in config
 
 	if cfg.Title.Text == "" {
 		if cfg.URL == "" {
@@ -344,20 +419,22 @@ func loadRepo(base, name string) (Repo, error) {
 		if fetchErr != nil {
 			return Repo{}, fmt.Errorf("fetching remote repo: %w", fetchErr)
 		}
+		tempDir = tmp
+		isRemote = true
 		tivoliDir := filepath.Join(tmp, ".tivoli")
 		remoteCfgPath := filepath.Join(tivoliDir, "config.yaml")
 		if _, statErr := os.Stat(remoteCfgPath); statErr != nil {
-			os.RemoveAll(tmp)
 			return Repo{}, fmt.Errorf("upstream repo has no .tivoli/config.yaml")
+		}
+		if err := checkRealPath(tmp, remoteCfgPath); err != nil {
+			return Repo{}, fmt.Errorf("remote .tivoli/config.yaml: %w", err)
 		}
 		remoteCfgData, err := os.ReadFile(remoteCfgPath)
 		if err != nil {
-			os.RemoveAll(tmp)
 			return Repo{}, fmt.Errorf("reading remote .tivoli/config.yaml: %w", err)
 		}
 		var remoteCfg rawConfig
 		if err := yaml.Unmarshal(remoteCfgData, &remoteCfg); err != nil {
-			os.RemoveAll(tmp)
 			return Repo{}, fmt.Errorf("parsing remote .tivoli/config.yaml: %w", err)
 		}
 		remoteCfg.URL = cfg.URL // stub URL is authoritative
@@ -366,8 +443,25 @@ func loadRepo(base, name string) (Repo, error) {
 		}
 		cfg = remoteCfg
 		dir = tivoliDir
-		tempDir = tmp
-		isRemote = true
+	}
+
+	// resolvePath turns a config path into an absolute one.  Remote paths
+	// must stay inside the clone.
+	resolvePath := func(p string) (string, error) {
+		if isRemote {
+			return resolveRemotePath(tempDir, dir, p)
+		}
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(dir, p)
+		}
+		return filepath.Clean(p), nil
+	}
+	// checkReal rejects remote files that are symlinks out of the clone.
+	checkReal := func(p string) error {
+		if !isRemote {
+			return nil
+		}
+		return checkRealPath(tempDir, p)
 	}
 
 	// ── Validation ────────────────────────────────────────────────────────
@@ -381,6 +475,24 @@ func loadRepo(base, name string) (Repo, error) {
 	if cfg.Desc.FG == "" || cfg.Desc.BG == "" {
 		return Repo{}, fmt.Errorf("config.yaml: description.fg and description.bg are required")
 	}
+	// These values are spliced into inline styles; keep each one a single
+	// CSS value so a config can't add properties or load resources.
+	for _, v := range []struct{ field, value string }{
+		{"title.font", cfg.Title.Font},
+		{"title.style", cfg.Title.Style},
+		{"title.fg", string(cfg.Title.FG)},
+		{"title.size", cfg.Title.Size},
+		{"short.font", cfg.Short.Font},
+		{"short.style", cfg.Short.Style},
+		{"short.fg", string(cfg.Short.FG)},
+		{"short.size", cfg.Short.Size},
+		{"description.fg", string(cfg.Desc.FG)},
+		{"description.bg", string(cfg.Desc.BG)},
+	} {
+		if !cssValueOK(v.value) {
+			return Repo{}, fmt.Errorf("config.yaml: %s: invalid CSS value %q", v.field, v.value)
+		}
+	}
 
 	// ── Sparse-checkout expansion for external references ─────────────────
 	// Config paths (image, description) may use relative paths that escape
@@ -389,23 +501,20 @@ func loadRepo(base, name string) (Repo, error) {
 
 	if isRemote {
 		var extraDirs []string
-		checkPath := func(rawPath string) {
+		for _, rawPath := range []string{cfg.Image.Path, strings.TrimSpace(cfg.Desc.Text)} {
 			if rawPath == "" {
-				return
+				continue
 			}
-			abs := rawPath
-			if !filepath.IsAbs(abs) {
-				abs = filepath.Join(dir, rawPath)
+			abs, err := resolveRemotePath(tempDir, dir, rawPath)
+			if err != nil {
+				return Repo{}, err
 			}
-			abs = filepath.Clean(abs)
 			if !isWithinDir(dir, abs) {
-				if rel, err := filepath.Rel(tempDir, filepath.Dir(abs)); err == nil {
+				if rel, err := filepath.Rel(tempDir, filepath.Dir(abs)); err == nil && rel != "." {
 					extraDirs = append(extraDirs, rel)
 				}
 			}
 		}
-		checkPath(cfg.Image.Path)
-		checkPath(cfg.Desc.Text)
 		if len(extraDirs) > 0 {
 			if err := expandSparseCone(tempDir, extraDirs); err != nil {
 				fmt.Fprintf(os.Stderr, "warning: %s: expanding sparse checkout: %v\n", name, err)
@@ -446,15 +555,17 @@ func loadRepo(base, name string) (Repo, error) {
 
 	var descHTML template.HTML
 	var descSrc string // for logging
-	if cfg.Desc.Text != "" {
-		descPath := strings.TrimSpace(cfg.Desc.Text)
-		if !filepath.IsAbs(descPath) {
-			descPath = filepath.Join(dir, descPath)
+	if t := strings.TrimSpace(cfg.Desc.Text); t != "" {
+		descPath, err := resolvePath(t)
+		if err != nil {
+			return Repo{}, fmt.Errorf("description: %w", err)
 		}
-		descPath = filepath.Clean(descPath)
 		descSrc = descPath
 		if raw, readErr := os.ReadFile(descPath); readErr == nil {
-			descHTML = renderMarkdown(strings.TrimSpace(string(raw)))
+			if err := checkReal(descPath); err != nil {
+				return Repo{}, fmt.Errorf("description: %w", err)
+			}
+			descHTML = renderMarkdown(strings.TrimSpace(string(raw)), !isRemote)
 		} else {
 			fmt.Fprintf(os.Stderr, "warning: %s: reading description %s: %v\n", name, cfg.Desc.Text, readErr)
 		}
@@ -469,7 +580,7 @@ func loadRepo(base, name string) (Repo, error) {
 
 	// ── Image resolution ──────────────────────────────────────────────────
 
-	r := Repo{
+	r = Repo{
 		DirName:    name,
 		Order:      cfg.Order,
 		URL:        cfg.URL,
@@ -488,13 +599,18 @@ func loadRepo(base, name string) (Repo, error) {
 	r.ImagePosition = orStr(cfg.Image.Position, "center")
 
 	if cfg.Image.Path != "" {
-		imgPath := cfg.Image.Path
-		if !filepath.IsAbs(imgPath) {
-			imgPath = filepath.Join(dir, imgPath)
+		imgPath, err := resolvePath(cfg.Image.Path)
+		if err != nil {
+			return Repo{}, fmt.Errorf("image: %w", err)
 		}
-		imgPath = filepath.Clean(imgPath)
+		ext := strings.ToLower(filepath.Ext(imgPath))
+		if !imageExts[ext] {
+			return Repo{}, fmt.Errorf("image: %s: unsupported file type %q", cfg.Image.Path, ext)
+		}
 		if _, statErr := os.Stat(imgPath); statErr == nil {
-			ext := strings.ToLower(filepath.Ext(imgPath))
+			if err := checkReal(imgPath); err != nil {
+				return Repo{}, fmt.Errorf("image: %w", err)
+			}
 			r.imageSrc = imgPath
 			r.ImagePath = "img/" + name + ext
 		}
@@ -506,17 +622,15 @@ func loadRepo(base, name string) (Repo, error) {
 				continue
 			}
 			ext := strings.ToLower(filepath.Ext(e.Name()))
-			if imageExts[ext] {
-				r.imageSrc = filepath.Join(dir, e.Name())
+			p := filepath.Join(dir, e.Name())
+			if imageExts[ext] && checkReal(p) == nil {
+				r.imageSrc = p
 				r.ImagePath = "img/" + name + ext
 				break
 			}
 		}
 	}
 	if r.imageSrc == "" {
-		if isRemote {
-			os.RemoveAll(tempDir)
-		}
 		return Repo{}, fmt.Errorf("no image found (set image: or add an image file)")
 	}
 
@@ -557,38 +671,46 @@ func main() {
 	}
 	flag.Parse()
 
-	repos, err := loadRepos(*reposDir)
+	if err := run(*reposDir, *outDir); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func run(reposDir, outDir string) error {
+	repos, err := loadRepos(reposDir)
+	// Remove remote clones however the build ends.
+	defer func() {
+		for _, r := range repos {
+			if r.tempDir != "" {
+				os.RemoveAll(r.tempDir)
+			}
+		}
+	}()
 	if err != nil {
-		die("loading repos: %v", err)
+		return fmt.Errorf("loading repos: %w", err)
 	}
 	if len(repos) == 0 {
-		die("no repos found in %s", *reposDir)
+		return fmt.Errorf("no repos found in %s", reposDir)
 	}
 
-	if err := os.MkdirAll(filepath.Join(*outDir, "img"), 0o755); err != nil {
-		die("creating output directory: %v", err)
+	if err := os.MkdirAll(filepath.Join(outDir, "img"), 0o755); err != nil {
+		return fmt.Errorf("creating output directory: %w", err)
 	}
 
 	for i, r := range repos {
 		if r.imageSrc == "" {
 			continue
 		}
-		dst := filepath.Join(*outDir, r.ImagePath)
+		dst := filepath.Join(outDir, r.ImagePath)
 		if err := copyFile(r.imageSrc, dst); err != nil {
 			fmt.Fprintf(os.Stderr, "warning: skipping image for %s: %v\n", r.DirName, err)
 			repos[i].ImagePath = ""
 		}
 	}
 
-	// Clean up any temp dirs from remote repos now that images are copied.
-	for _, r := range repos {
-		if r.tempDir != "" {
-			os.RemoveAll(r.tempDir)
-		}
-	}
-
-	if err := copyEmbedDir(assets, "static", *outDir); err != nil {
-		die("copying static files: %v", err)
+	if err := copyEmbedDir(assets, "static", outDir); err != nil {
+		return fmt.Errorf("copying static files: %w", err)
 	}
 
 	// Build per-slide JSON blob for carousel.js.
@@ -598,29 +720,32 @@ func main() {
 	}
 	descJSONBytes, err := json.Marshal(items)
 	if err != nil {
-		die("marshaling desc data: %v", err)
+		return fmt.Errorf("marshaling desc data: %w", err)
 	}
 
 	tmpl, err := template.New("index.html.tmpl").ParseFS(assets, "templates/index.html.tmpl")
 	if err != nil {
-		die("parsing template: %v", err)
+		return fmt.Errorf("parsing template: %w", err)
 	}
 
-	f, err := os.Create(filepath.Join(*outDir, "index.html"))
+	f, err := os.Create(filepath.Join(outDir, "index.html"))
 	if err != nil {
-		die("creating index.html: %v", err)
+		return fmt.Errorf("creating index.html: %w", err)
 	}
-	defer f.Close()
-
 	data := TemplateData{
 		Repos:    repos,
 		DescJSON: template.JS(descJSONBytes),
 	}
 	if err := tmpl.Execute(f, data); err != nil {
-		die("rendering template: %v", err)
+		f.Close()
+		return fmt.Errorf("rendering template: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("writing index.html: %w", err)
 	}
 
-	fmt.Printf("generated %s with %d repo(s)\n", *outDir, len(repos))
+	fmt.Printf("generated %s with %d repo(s)\n", outDir, len(repos))
+	return nil
 }
 
 // ── File utils ─────────────────────────────────────────────────────────────
@@ -659,9 +784,4 @@ func copyEmbedDir(fsys embed.FS, src, dst string) error {
 		}
 		return os.WriteFile(target, data, 0o644)
 	})
-}
-
-func die(format string, args ...any) {
-	fmt.Fprintf(os.Stderr, "error: "+format+"\n", args...)
-	os.Exit(1)
 }

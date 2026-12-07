@@ -95,9 +95,22 @@
 
   dots.forEach((d, i) => d.addEventListener('click', () => goTo(i)));
 
+  // Leave arrows alone when they mean something else: modifier shortcuts
+  // (e.g. Alt+Left for browser back), text editing, and scrolling inside
+  // the description panel.
+  function arrowsBelongElsewhere(e) {
+    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return true;
+    const t = e.target;
+    if (!(t instanceof Element)) return false;
+    if (t.isContentEditable || t.closest('input, textarea, select')) return true;
+    return !!(descPanel && descPanel.contains(t));
+  }
+
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'ArrowLeft')  { e.preventDefault(); goTo(current - 1); }
-    if (e.key === 'ArrowRight') { e.preventDefault(); goTo(current + 1); }
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    if (arrowsBelongElsewhere(e)) return;
+    e.preventDefault();
+    goTo(current + (e.key === 'ArrowLeft' ? -1 : 1));
   });
 
   // ── Init ───────────────────────────────────────────────────────────────────

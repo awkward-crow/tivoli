@@ -1,7 +1,9 @@
 package main
 
 import (
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -125,7 +127,7 @@ func TestRenderMarkdown(t *testing.T) {
 		{"", ""},
 	}
 	for _, c := range cases {
-		got := string(renderMarkdown(c.input))
+		got := string(renderMarkdown(c.input, true))
 		if c.want == "" {
 			if got != "" {
 				t.Errorf("renderMarkdown(%q): got %q, want empty", c.input, got)
@@ -149,6 +151,8 @@ func TestIsWithinDir(t *testing.T) {
 		{"/a/b", "/a/b", true},
 		{"/a/b", "/a/c", false},
 		{"/a/b", "/a/bc", false},
+		{"/a/b", "/a/b/..foo", true},
+		{"/a/b", "/a", false},
 	}
 	for _, c := range cases {
 		got := isWithinDir(c.dir, c.path)
@@ -207,5 +211,178 @@ description:
 	}
 	if !strings.Contains(string(repo.TitleStyle), "clamp(3.5rem") {
 		t.Errorf("TitleStyle large keyword not applied: %q", repo.TitleStyle)
+	}
+}
+
+// ── Security ───────────────────────────────────────────────────────────────
+
+func TestRenderMarkdownUntrusted(t *testing.T) {
+	in := "hi <script>alert(1)</script> [x](javascript:alert(1))"
+	got := string(renderMarkdown(in, false))
+	if strings.Contains(got, "<script") || strings.Contains(got, "javascript:") {
+		t.Errorf("untrusted markdown kept dangerous content: %q", got)
+	}
+	if got := string(renderMarkdown(in, true)); !strings.Contains(got, "<script>") {
+		t.Errorf("trusted markdown dropped raw HTML: %q", got)
+	}
+}
+
+func TestCSSValueOK(t *testing.T) {
+	good := []string{"", "#ffffff", "rgb(10, 20, 30)", "italic", "clamp(1rem, 2vw + 1px, 3rem)",
+		`"Times New Roman", serif`, "Noto Sans JP"}
+	bad := []string{"red; position: fixed", "red}", "u\\72l(x)", "url(https://x)", "URL(x)",
+		"red /* x */", "<b>", "image-set(\"a.png\" 1x)"}
+	for _, s := range good {
+		if !cssValueOK(s) {
+			t.Errorf("cssValueOK(%q) = false, want true", s)
+		}
+	}
+	for _, s := range bad {
+		if cssValueOK(s) {
+			t.Errorf("cssValueOK(%q) = true, want false", s)
+		}
+	}
+}
+
+func TestResolveRemotePath(t *testing.T) {
+	root := "/tmp/clone"
+	dir := "/tmp/clone/.tivoli"
+	cases := []struct {
+		p  string
+		ok bool
+	}{
+		{"./img.png", true},
+		{"../docs/desc.md", true},
+		{"../../etc/passwd", false},
+		{"/etc/passwd", false},
+		{"../.git/config", false},
+	}
+	for _, c := range cases {
+		_, err := resolveRemotePath(root, dir, c.p)
+		if (err == nil) != c.ok {
+			t.Errorf("resolveRemotePath(%q): err=%v, want ok=%v", c.p, err, c.ok)
+		}
+	}
+}
+
+// makeRemote creates a git repo containing the given files (relative path →
+// content; content starting with "->" makes a symlink) and returns its
+// file:// URL.
+func makeRemote(t *testing.T, files map[string]string) string {
+	t.Helper()
+	src := t.TempDir()
+	for p, content := range files {
+		full := filepath.Join(src, p)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		var err error
+		if target, ok := strings.CutPrefix(content, "->"); ok {
+			err = os.Symlink(target, full)
+		} else {
+			err = os.WriteFile(full, []byte(content), 0o644)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, args := range [][]string{
+		{"init", "-q"},
+		{"add", "-A"},
+		{"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"},
+	} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = src
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	return "file://" + src
+}
+
+// loadStub writes a stub config pointing at url and calls loadRepo with
+// TMPDIR redirected, returning the result and the temp dir used for clones.
+func loadStub(t *testing.T, url string) (Repo, error, string) {
+	t.Helper()
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	base := t.TempDir()
+	dir := filepath.Join(base, "stub")
+	os.Mkdir(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "config.yaml"), []byte("url: "+url+"\n"), 0o644)
+	r, err := loadRepo(base, "stub")
+	return r, err, tmp
+}
+
+const remoteCfg = `
+title:
+  text: Remote
+description:
+  text: %s
+  fg: 0x000000
+  bg: 0xffffff
+image: %s
+`
+
+func TestLoadRepoRemote(t *testing.T) {
+	url := makeRemote(t, map[string]string{
+		".tivoli/config.yaml": fmt.Sprintf(remoteCfg, "../docs/desc.md", "./shot.png"),
+		".tivoli/shot.png":    "PNG",
+		"docs/desc.md":        "hello <script>alert(1)</script>",
+	})
+	r, err, _ := loadStub(t, url)
+	if err != nil {
+		t.Fatalf("loadRepo: %v", err)
+	}
+	defer os.RemoveAll(r.tempDir)
+	if r.TitleText != "Remote" || r.ImagePath != "img/stub.png" {
+		t.Errorf("unexpected repo: %+v", r)
+	}
+	if !strings.Contains(string(r.DescHTML), "hello") || strings.Contains(string(r.DescHTML), "<script") {
+		t.Errorf("DescHTML: %q", r.DescHTML)
+	}
+}
+
+func TestLoadRepoRemoteRejected(t *testing.T) {
+	secret := filepath.Join(t.TempDir(), "secret.png")
+	os.WriteFile(secret, []byte("SECRET"), 0o644)
+
+	cases := map[string]map[string]string{
+		"absolute image": {
+			".tivoli/config.yaml": fmt.Sprintf(remoteCfg, "./d.md", secret),
+		},
+		"escaping image": {
+			".tivoli/config.yaml": fmt.Sprintf(remoteCfg, "./d.md", "../../../../../../.."+secret),
+		},
+		"absolute description": {
+			".tivoli/config.yaml": fmt.Sprintf(remoteCfg, "/etc/hostname", "./shot.png"),
+			".tivoli/shot.png":    "PNG",
+		},
+		"symlinked image": {
+			".tivoli/config.yaml": fmt.Sprintf(remoteCfg, "./d.md", "./shot.png"),
+			".tivoli/shot.png":    "->" + secret,
+		},
+		"non-image file": {
+			".tivoli/config.yaml": fmt.Sprintf(remoteCfg, "./d.md", "./notes.txt"),
+			".tivoli/notes.txt":   "x",
+		},
+		"css injection": {
+			".tivoli/config.yaml": fmt.Sprintf(remoteCfg, "./d.md", "./shot.png") +
+				"short:\n  fg: \"red; position: fixed\"\n",
+			".tivoli/shot.png": "PNG",
+		},
+	}
+	for name, files := range cases {
+		t.Run(name, func(t *testing.T) {
+			r, err, tmp := loadStub(t, makeRemote(t, files))
+			if err == nil {
+				os.RemoveAll(r.tempDir)
+				t.Fatalf("loadRepo succeeded, want error (imageSrc=%q)", r.imageSrc)
+			}
+			// The clone must be removed when loading fails.
+			if left, _ := os.ReadDir(tmp); len(left) != 0 {
+				t.Errorf("temp clone not cleaned up: %v", left)
+			}
+		})
 	}
 }
