@@ -10,7 +10,11 @@ GitHub repos. Works on mobile and desktop. No npm, no framework.
 ## what's here
 
 ```
-cmd/tivoli/main.go                    generator
+cmd/tivoli/main.go                    command line and build steps
+cmd/tivoli/config.go                  config.yaml types, parsing and validation
+cmd/tivoli/load.go                    turning a config into a slide
+cmd/tivoli/remote.go                  fetching upstream repos, path checks
+cmd/tivoli/site.go                    writing the output directory
 cmd/tivoli/templates/index.html.tmpl  page template
 cmd/tivoli/static/style.css           CSS scroll-snap carousel
 cmd/tivoli/static/carousel.js         nav arrows, dots, keyboard
