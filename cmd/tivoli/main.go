@@ -45,20 +45,35 @@ func (c Color) IsZero() bool { return c == "" }
 
 // ── Raw config types (YAML) ────────────────────────────────────────────────
 
-type titleCfg struct {
+// textCfg configures a line of slide text: the title or the short text.
+type textCfg struct {
 	Text  string `yaml:"text"`
-	Font  string `yaml:"font"`
+	Font  string `yaml:"font"`  // short name (georgia, times, …) or any CSS font-family
 	Style string `yaml:"style"` // CSS font-style, e.g. "italic"
 	FG    Color  `yaml:"fg"`
-	Size  string `yaml:"size"` // keyword (large/medium/small) or any CSS value
+	Size  string `yaml:"size"` // keyword (small/medium/large/xlarge) or any CSS value
 }
 
-type shortCfg struct {
-	Text  string `yaml:"text"`
-	Font  string `yaml:"font"`
-	FG    Color  `yaml:"fg"`
-	Size  string `yaml:"size"`
-	Style string `yaml:"style"`
+// textStyle is the resolved styling of a textCfg.
+type textStyle struct {
+	Font, FontStyle, FG, Size string
+}
+
+// resolve fills in unset fields from d and expands font and size keywords.
+func (c textCfg) resolve(d textStyle) textStyle {
+	return textStyle{
+		Font:      resolveFont(c.Font, d.Font),
+		FontStyle: orStr(c.Style, d.FontStyle),
+		FG:        orStr(string(c.FG), d.FG),
+		Size:      resolveSize(c.Size, d.Size),
+	}
+}
+
+// css returns the inline style for the text's element.  Values from config
+// have been checked with cssValueOK.
+func (s textStyle) css() template.CSS {
+	return template.CSS(fmt.Sprintf("font-family: %s; font-style: %s; color: %s; font-size: %s",
+		s.Font, s.FontStyle, s.FG, s.Size))
 }
 
 type descCfg struct {
@@ -100,8 +115,8 @@ func (ic *imageCfg) UnmarshalYAML(value *yaml.Node) error {
 }
 
 type rawConfig struct {
-	Title titleCfg `yaml:"title"`
-	Short shortCfg `yaml:"short"`
+	Title textCfg  `yaml:"title"`
+	Short textCfg  `yaml:"short"`
 	Image imageCfg `yaml:"image"`
 	Desc  descCfg  `yaml:"description"`
 	URL   string   `yaml:"url"`
@@ -478,18 +493,22 @@ func loadRepo(base, name string) (r Repo, err error) {
 	}
 	// These values are spliced into inline styles; keep each one a single
 	// CSS value so a config can't add properties or load resources.
-	for _, v := range []struct{ field, value string }{
-		{"title.font", cfg.Title.Font},
-		{"title.style", cfg.Title.Style},
-		{"title.fg", string(cfg.Title.FG)},
-		{"title.size", cfg.Title.Size},
-		{"short.font", cfg.Short.Font},
-		{"short.style", cfg.Short.Style},
-		{"short.fg", string(cfg.Short.FG)},
-		{"short.size", cfg.Short.Size},
+	cssFields := []struct{ field, value string }{
 		{"description.fg", string(cfg.Desc.FG)},
 		{"description.bg", string(cfg.Desc.BG)},
-	} {
+	}
+	for _, t := range []struct {
+		name string
+		cfg  textCfg
+	}{{"title", cfg.Title}, {"short", cfg.Short}} {
+		cssFields = append(cssFields, []struct{ field, value string }{
+			{t.name + ".font", t.cfg.Font},
+			{t.name + ".style", t.cfg.Style},
+			{t.name + ".fg", string(t.cfg.FG)},
+			{t.name + ".size", t.cfg.Size},
+		}...)
+	}
+	for _, v := range cssFields {
 		if !cssValueOK(v.value) {
 			return Repo{}, fmt.Errorf("config.yaml: %s: invalid CSS value %q", v.field, v.value)
 		}
@@ -525,32 +544,20 @@ func loadRepo(base, name string) (r Repo, err error) {
 
 	// ── Style computation ─────────────────────────────────────────────────
 
-	titleFG := string(cfg.Title.FG)
-	if titleFG == "" {
-		titleFG = "#ffffff"
-	}
-	shortFG := string(cfg.Short.FG)
-	if shortFG == "" {
-		shortFG = titleFG
-	}
-	descFG := string(cfg.Desc.FG)
-	descBG := string(cfg.Desc.BG)
-
-	const defaultFont = `Georgia, "Times New Roman", serif`
-	titleFont := resolveFont(cfg.Title.Font, defaultFont)
-	shortFont := resolveFont(cfg.Short.Font, titleFont)
-
-	titleStyle := template.CSS(fmt.Sprintf(
-		"font-family: %s; font-style: %s; color: %s; font-size: %s",
-		titleFont,
-		orStr(cfg.Title.Style, "normal"),
-		titleFG,
-		resolveSize(cfg.Title.Size, "clamp(3rem, 9vw, 6rem)"),
-	))
-	shortStyle := template.CSS(fmt.Sprintf("font-family: %s; font-style: %s; color: %s; font-size: %s",
-		shortFont, orStr(cfg.Short.Style, "normal"), shortFG,
-		resolveSize(cfg.Short.Size, "clamp(1.2rem, 3vw, 1.6rem)"),
-	))
+	// The short text inherits the title's font and colour, but not its
+	// font-style or size.
+	title := cfg.Title.resolve(textStyle{
+		Font:      `Georgia, "Times New Roman", serif`,
+		FontStyle: "normal",
+		FG:        "#ffffff",
+		Size:      "clamp(3rem, 9vw, 6rem)",
+	})
+	short := cfg.Short.resolve(textStyle{
+		Font:      title.Font,
+		FontStyle: "normal",
+		FG:        title.FG,
+		Size:      "clamp(1.2rem, 3vw, 1.6rem)",
+	})
 
 	// ── Description ───────────────────────────────────────────────────────
 
@@ -586,11 +593,11 @@ func loadRepo(base, name string) (r Repo, err error) {
 		URL:        cfg.URL,
 		Theme:      theme,
 		TitleText:  cfg.Title.Text,
-		TitleStyle: titleStyle,
+		TitleStyle: title.css(),
 		ShortText:  cfg.Short.Text,
-		ShortStyle: shortStyle,
-		DescFG:     descFG,
-		DescBG:     descBG,
+		ShortStyle: short.css(),
+		DescFG:     string(cfg.Desc.FG),
+		DescBG:     string(cfg.Desc.BG),
 		DescHTML:   descHTML,
 		tempDir:    tempDir,
 	}

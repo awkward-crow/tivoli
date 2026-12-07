@@ -483,3 +483,51 @@ func TestRunNoImageURLWhenCopyFails(t *testing.T) {
 		t.Errorf("index.html has a background url despite failed copy")
 	}
 }
+
+// ── textCfg ────────────────────────────────────────────────────────────────
+
+func TestTextCfgResolve(t *testing.T) {
+	def := textStyle{Font: "serif", FontStyle: "normal", FG: "#fff", Size: "1rem"}
+
+	if got := (textCfg{}).resolve(def); got != def {
+		t.Errorf("empty config: got %+v, want defaults %+v", got, def)
+	}
+
+	got := textCfg{Font: "courier", Style: "italic", FG: "#123456", Size: "large"}.resolve(def)
+	want := textStyle{
+		Font:      fontStack["courier"],
+		FontStyle: "italic",
+		FG:        "#123456",
+		Size:      sizeKeywords["large"],
+	}
+	if got != want {
+		t.Errorf("set config: got %+v, want %+v", got, want)
+	}
+
+	css := string(want.css())
+	for _, part := range []string{"font-family: " + want.Font, "font-style: italic", "color: #123456", "font-size: " + want.Size} {
+		if !strings.Contains(css, part) {
+			t.Errorf("css() %q missing %q", css, part)
+		}
+	}
+}
+
+func TestShortInheritsTitle(t *testing.T) {
+	base := t.TempDir()
+	writeRepo(t, base, "p", "")
+	cfg := "title:\n  text: T\n  font: courier\n  fg: 0x112233\n  style: italic\n" +
+		"short:\n  text: S\nurl: https://example.com\n" +
+		"description:\n  fg: 0x000000\n  bg: 0xffffff\n"
+	mustWrite(t, filepath.Join(base, "p", "config.yaml"), []byte(cfg), 0o644)
+	r, err := loadRepo(base, "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	short := string(r.ShortStyle)
+	if !strings.Contains(short, fontStack["courier"]) || !strings.Contains(short, "color: #112233") {
+		t.Errorf("short should inherit title font and colour: %q", short)
+	}
+	if !strings.Contains(short, "font-style: normal") {
+		t.Errorf("short should not inherit title font-style: %q", short)
+	}
+}
