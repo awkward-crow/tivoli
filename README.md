@@ -159,3 +159,8 @@ python3 -m http.server 8080 --directory site
 ## deploy
 
 Upload the `site/` directory to any static host — Netlify, GitHub Pages, Vercel, [surge](https://surge.sh), etc.
+
+## acknowledgements
+
+This project was written with the help of
+[Claude Code](https://claude.com/claude-code).
