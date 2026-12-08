@@ -169,6 +169,10 @@ python3 -m http.server 8080 --directory site
 
 Upload the `site/` directory to any static host — Netlify, GitHub Pages, Vercel etc.
 
+## name
+
+tivoli is not affiliated with [Tivoli Gardens](https://www.tivoli.dk) in Copenhagen.
+
 ## acknowledgements
 
 This project was written with the help of
