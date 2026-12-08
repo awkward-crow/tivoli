@@ -14,20 +14,32 @@ import (
 
 // Color unmarshals from YAML as either a bare 0xRRGGBB[AA] integer literal
 // (no quotes needed) or any CSS color string.  0x notation is converted to
-// the #RRGGBB[AA] form expected by CSS.
+// the #RRGGBB[AA] form expected by CSS.  Other strings are passed through;
+// validateConfig checks them with cssValueOK.
 type Color string
 
 func (c *Color) UnmarshalYAML(value *yaml.Node) error {
 	raw := value.Value
 	if strings.HasPrefix(raw, "0x") || strings.HasPrefix(raw, "0X") {
-		*c = Color("#" + raw[2:])
+		hex := raw[2:]
+		if !isHex(hex) || (len(hex) != 6 && len(hex) != 8) {
+			return fmt.Errorf("line %d: color %q: want 0xRRGGBB or 0xRRGGBBAA", value.Line, raw)
+		}
+		*c = Color("#" + hex)
 	} else {
 		*c = Color(raw)
 	}
 	return nil
 }
 
-func (c Color) IsZero() bool { return c == "" }
+func isHex(s string) bool {
+	for _, c := range s {
+		if !strings.ContainsRune("0123456789abcdefABCDEF", c) {
+			return false
+		}
+	}
+	return true
+}
 
 // ── Config types (YAML) ──────────────────────────────────────────────────────
 

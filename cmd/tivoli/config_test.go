@@ -31,6 +31,17 @@ func TestColorUnmarshal(t *testing.T) {
 	}
 }
 
+func TestColorUnmarshalBadHex(t *testing.T) {
+	for _, in := range []string{"color: 0xfffff", "color: 0xfffffff", "color: 0xgggggg", "color: 0x"} {
+		var s struct {
+			Color Color `yaml:"color"`
+		}
+		if err := yaml.Unmarshal([]byte(in), &s); err == nil {
+			t.Errorf("%q: no error, got %q", in, s.Color)
+		}
+	}
+}
+
 func TestValidateConfigDescColors(t *testing.T) {
 	base := rawConfig{Title: textCfg{Text: "t"}, URL: "https://example.com"}
 
