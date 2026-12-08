@@ -1,0 +1,21 @@
+title:
+  text: Flea
+  fg: 0x2b2622          # warm near-black, like old ink
+  font: georgia
+  size: xlarge
+
+short:
+  text: A slide can link anywhere, not just to a GitHub repo.
+  style: italic         # fg and font are inherited from the title
+  size: small
+
+image: ./flea-bg.webp   # short form: centred, scaled to cover the slide
+
+url: https://example.com
+order: 2
+theme: light            # dark arrows and dots on a pale background
+
+description:
+  text: ./description.md
+  fg: 0x2b2622
+  bg: 0xf4f1ea          # parchment
