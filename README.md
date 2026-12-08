@@ -27,8 +27,8 @@ Create a directory under `repos/`:
 ```
 repos/myproject/
   config.yaml       required
-  description.md    optional long description (plain text, blank lines = paragraphs)
-  image.webp        optional background image (first image file found is used)
+  description.md    optional long description, in GitHub-flavoured Markdown
+  image.webp        required background image (see paths below)
 ```
 
 ### config.yaml
@@ -58,7 +58,7 @@ order: 1              # optional — lower = earlier; unset repos sort last then
 theme: dark           # optional — dark (default) or light; controls arrow/dot contrast
 
 description:
-  text: ./description.md   # path to description file
+  text: ./description.md   # optional — Markdown file shown below the slide
   fg: 0x222222             # required
   bg: 0xf0f0f2             # required
 ```
@@ -93,7 +93,7 @@ config directory to its root:
 .tivoli/
   config.yaml       full slide config (same format as above)
   description.md    optional — path is relative to .tivoli/
-  image.webp        optional background image
+  image.webp        required background image (see paths above)
 ```
 
 To include such a repo in your carousel, add a stub entry under `repos/` with
