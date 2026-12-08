@@ -1,24 +1,23 @@
 title:
   text: My Project
-  fg: 0x2b2622
+  fg: 0xffffff
   font: georgia       # georgia, times, helvetica, arial, verdana, courier
   style: normal       # CSS font-style, e.g. italic
   size: large         # small / medium / large / xlarge or any CSS value
 
 short:
   text: One-line description shown on the slide.
-  fg: 0x2b2622        # defaults to title fg
+  fg: 0xffffff        # defaults to title fg
   size: small
 
-image: ./flea-bg.webp      # first image file in the dir is used if omitted
-# image:                   # long form with layout control:
-#   path: ./flea-bg.webp
-#   size: cover            # CSS background-size (cover, contain, …)
-#   position: center       # CSS background-position
+image:                     # or the short form: image: ./carousel.webp
+  path: ./carousel.webp    # first image file in the dir is used if omitted
+  size: cover              # CSS background-size (cover, contain, …)
+  position: center 55%     # CSS background-position
 
 url: https://github.com/you/myproject
 order: 1              # lower = earlier; omit to sort last then alphabetically
-theme: light          # dark (default) or light
+theme: dark           # dark (default) or light
 
 description:
   text: ./description.md
