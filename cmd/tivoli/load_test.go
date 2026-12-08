@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,7 +35,7 @@ description:
 	mustWrite(t, filepath.Join(dir, "img.png"), []byte("PNG"), 0o644)
 	mustWrite(t, filepath.Join(dir, "desc.md"), []byte("hello **world**"), 0o644)
 
-	repo, err := loadRepo(base, "myproject")
+	repo, err := loadRepo(context.Background(), base, "myproject")
 	if err != nil {
 		t.Fatalf("loadRepo: %v", err)
 	}
@@ -64,7 +66,7 @@ func TestShortInheritsTitle(t *testing.T) {
 		"short:\n  text: S\nurl: https://example.com\n" +
 		"description:\n  fg: 0x000000\n  bg: 0xffffff\n"
 	mustWrite(t, filepath.Join(base, "p", "config.yaml"), []byte(cfg), 0o644)
-	r, err := loadRepo(base, "p")
+	r, err := loadRepo(context.Background(), base, "p")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +85,7 @@ func TestLoadReposOrder(t *testing.T) {
 	writeRepo(t, base, "b-one", "order: 1\n")
 	writeRepo(t, base, "c-zero", "order: 0\n")
 	writeRepo(t, base, "d-neg", "order: -1\n")
-	repos, err := loadRepos(base)
+	repos, err := loadRepos(context.Background(), base)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,5 +130,20 @@ func TestRenderMarkdownUntrusted(t *testing.T) {
 	}
 	if got := string(renderMarkdown(in, true)); !strings.Contains(got, "<script>") {
 		t.Errorf("trusted markdown dropped raw HTML: %q", got)
+	}
+}
+
+func TestLoadReposStopsWhenCancelled(t *testing.T) {
+	base := t.TempDir()
+	writeRepo(t, base, "a", "")
+	writeRepo(t, base, "b", "")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	repos, err := loadRepos(ctx, base)
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want context.Canceled", err)
+	}
+	if len(repos) != 0 {
+		t.Errorf("loaded %d repo(s) after cancel", len(repos))
 	}
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -13,8 +14,8 @@ import (
 // loadRemoteConfig fetches stub.URL and reads its .tivoli/config.yaml.  The
 // stub's url is authoritative and its order, if set, overrides upstream's.
 // The returned source owns the clone; on error the clone is removed.
-func loadRemoteConfig(stub rawConfig) (_ rawConfig, _ source, err error) {
-	clone, err := fetchRemoteRepo(stub.URL)
+func loadRemoteConfig(ctx context.Context, stub rawConfig) (_ rawConfig, _ source, err error) {
+	clone, err := fetchRemoteRepo(ctx, stub.URL)
 	if err != nil {
 		return rawConfig{}, source{}, fmt.Errorf("fetching remote repo: %w", err)
 	}
@@ -40,7 +41,7 @@ func loadRemoteConfig(stub rawConfig) (_ rawConfig, _ source, err error) {
 	if stub.Order != nil {
 		cfg.Order = stub.Order
 	}
-	if err := checkoutReferencedDirs(cfg, src); err != nil {
+	if err := checkoutReferencedDirs(ctx, cfg, src); err != nil {
 		return rawConfig{}, source{}, err
 	}
 	return cfg, src, nil
@@ -49,7 +50,7 @@ func loadRemoteConfig(stub rawConfig) (_ rawConfig, _ source, err error) {
 // checkoutReferencedDirs adds directories outside .tivoli/ that the config's
 // image or description refers to (e.g. ../docs/summary.md) to the sparse
 // checkout, so the files can be read.  Paths that leave the clone are errors.
-func checkoutReferencedDirs(cfg rawConfig, src source) error {
+func checkoutReferencedDirs(ctx context.Context, cfg rawConfig, src source) error {
 	var extraDirs []string
 	for _, p := range []string{cfg.Image.Path, strings.TrimSpace(cfg.Desc.Text)} {
 		if p == "" {
@@ -66,7 +67,7 @@ func checkoutReferencedDirs(cfg rawConfig, src source) error {
 		}
 	}
 	if len(extraDirs) > 0 {
-		if err := expandSparseCone(src.cloneRoot, extraDirs); err != nil {
+		if err := expandSparseCone(ctx, src.cloneRoot, extraDirs); err != nil {
 			fmt.Fprintf(os.Stderr, "warning: %s: expanding sparse checkout: %v\n", cfg.URL, err)
 		}
 	}
@@ -75,14 +76,15 @@ func checkoutReferencedDirs(cfg rawConfig, src source) error {
 
 // fetchRemoteRepo does a depth-1 sparse clone of repoURL, checking out only
 // the .tivoli/ directory.  Returns the path to the temp dir (the repo root).
-// The caller is responsible for os.RemoveAll when done.
-func fetchRemoteRepo(repoURL string) (string, error) {
+// The caller is responsible for os.RemoveAll when done.  Cancelling ctx kills
+// a running git command.
+func fetchRemoteRepo(ctx context.Context, repoURL string) (string, error) {
 	tmp, err := os.MkdirTemp("", "tivoli-*")
 	if err != nil {
 		return "", fmt.Errorf("mktemp: %w", err)
 	}
 	run := func(args ...string) error {
-		cmd := exec.Command(args[0], args[1:]...)
+		cmd := exec.CommandContext(ctx, args[0], args[1:]...)
 		cmd.Stderr = os.Stderr
 		return cmd.Run()
 	}
@@ -108,9 +110,9 @@ func fetchRemoteRepo(repoURL string) (string, error) {
 
 // expandSparseCone adds extra directories to the sparse checkout and
 // re-materialises them so that files outside .tivoli/ can be read.
-func expandSparseCone(repoDir string, dirs []string) error {
+func expandSparseCone(ctx context.Context, repoDir string, dirs []string) error {
 	args := append([]string{"-C", repoDir, "sparse-checkout", "add", "--"}, dirs...)
-	cmd := exec.Command("git", args...)
+	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Stderr = os.Stderr
 	return cmd.Run()
 }

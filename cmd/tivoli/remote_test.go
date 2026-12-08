@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -95,7 +96,7 @@ func loadStub(t *testing.T, url string) (Repo, string, error) {
 	dir := filepath.Join(base, "stub")
 	mustMkdirAll(t, dir, 0o755)
 	mustWrite(t, filepath.Join(dir, "config.yaml"), []byte("url: "+url+"\n"), 0o644)
-	r, err := loadRepo(base, "stub")
+	r, err := loadRepo(context.Background(), base, "stub")
 	return r, tmp, err
 }
 
@@ -143,7 +144,7 @@ func TestLoadRepoRemoteStubOrder(t *testing.T) {
 		base := t.TempDir()
 		mustMkdirAll(t, filepath.Join(base, "stub"), 0o755)
 		mustWrite(t, filepath.Join(base, "stub", "config.yaml"), []byte(c.stub), 0o644)
-		r, err := loadRepo(base, "stub")
+		r, err := loadRepo(context.Background(), base, "stub")
 		if err != nil {
 			t.Fatalf("stub %q: %v", c.stub, err)
 		}

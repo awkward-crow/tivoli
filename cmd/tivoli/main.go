@@ -1,12 +1,16 @@
 package main
 
 import (
+	"context"
 	"embed"
+	"errors"
 	"flag"
 	"fmt"
 	"html/template"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 )
 
 //go:embed static/* templates/*
@@ -24,14 +28,23 @@ func main() {
 	}
 	flag.Parse()
 
-	if err := run(*reposDir, *outDir, *title, *prune); err != nil {
+	// On Ctrl-C, cancel instead of dying at once, so run can remove the
+	// temporary clones of upstream repos.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := run(ctx, *reposDir, *outDir, *title, *prune)
+	stop()
+	if errors.Is(err, context.Canceled) {
+		fmt.Fprintln(os.Stderr, "interrupted")
+		os.Exit(130)
+	}
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-func run(reposDir, outDir, title string, prune bool) error {
-	repos, err := loadRepos(reposDir)
+func run(ctx context.Context, reposDir, outDir, title string, prune bool) error {
+	repos, err := loadRepos(ctx, reposDir)
 	// Remove remote clones however the build ends.
 	defer func() {
 		for _, r := range repos {

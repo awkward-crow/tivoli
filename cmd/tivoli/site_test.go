@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -49,7 +50,7 @@ func TestRunNoImageURLWhenCopyFails(t *testing.T) {
 	out := t.TempDir()
 	// Make the image destination a directory so the copy fails.
 	mustMkdirAll(t, filepath.Join(out, "img", "proj.png"), 0o755)
-	if err := run(base, out, "Projects", false); err != nil {
+	if err := run(context.Background(), base, out, "Projects", false); err != nil {
 		t.Fatal(err)
 	}
 	html, _ := os.ReadFile(filepath.Join(out, "index.html"))
@@ -64,7 +65,7 @@ func TestRunDescriptionsAsTemplates(t *testing.T) {
 	mustWrite(t, filepath.Join(base, "a", "desc.md"), []byte("hello **world**"), 0o644)
 	writeRepo(t, base, "b", "")
 	out := t.TempDir()
-	if err := run(base, out, "My <Work>", false); err != nil {
+	if err := run(context.Background(), base, out, "My <Work>", false); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(filepath.Join(out, "index.html"))

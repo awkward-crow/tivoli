@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"html/template"
 	"os"
@@ -81,18 +82,27 @@ func (s source) checkReal(p string) error {
 	return checkRealPath(s.cloneRoot, p)
 }
 
-func loadRepos(dir string) ([]Repo, error) {
+// loadRepos loads every repo under dir, skipping (with a warning) any that
+// fail.  If ctx is cancelled it stops and returns the repos loaded so far, so
+// the caller can still remove their clones.
+func loadRepos(ctx context.Context, dir string) ([]Repo, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
 	var repos []Repo
 	for _, e := range entries {
+		if ctx.Err() != nil {
+			return repos, ctx.Err()
+		}
 		if !e.IsDir() {
 			continue
 		}
-		r, err := loadRepo(dir, e.Name())
+		r, err := loadRepo(ctx, dir, e.Name())
 		if err != nil {
+			if ctx.Err() != nil {
+				return repos, ctx.Err()
+			}
 			fmt.Fprintf(os.Stderr, "warning: skipping %s: %v\n", e.Name(), err)
 			continue
 		}
@@ -117,8 +127,8 @@ func loadRepos(dir string) ([]Repo, error) {
 // loadRepo loads base/name/config.yaml (fetching the upstream config for a
 // stub) and builds the slide.  On success a remote clone is handed to the
 // caller in Repo.tempDir; on error it has already been removed.
-func loadRepo(base, name string) (Repo, error) {
-	cfg, src, err := loadConfig(filepath.Join(base, name))
+func loadRepo(ctx context.Context, base, name string) (Repo, error) {
+	cfg, src, err := loadConfig(ctx, filepath.Join(base, name))
 	if err != nil {
 		return Repo{}, err
 	}
@@ -134,7 +144,7 @@ func loadRepo(base, name string) (Repo, error) {
 // loadConfig reads dir/config.yaml.  A stub config has a url but no title:
 // for those the upstream repo's .tivoli/config.yaml is fetched and used
 // instead.  The config is validated before it is returned.
-func loadConfig(dir string) (rawConfig, source, error) {
+func loadConfig(ctx context.Context, dir string) (rawConfig, source, error) {
 	cfg, err := readConfig(filepath.Join(dir, "config.yaml"))
 	if err != nil {
 		return rawConfig{}, source{}, err
@@ -144,7 +154,7 @@ func loadConfig(dir string) (rawConfig, source, error) {
 		if cfg.URL == "" {
 			return rawConfig{}, source{}, fmt.Errorf("config.yaml: url is required when no title is set")
 		}
-		if cfg, src, err = loadRemoteConfig(cfg); err != nil {
+		if cfg, src, err = loadRemoteConfig(ctx, cfg); err != nil {
 			return rawConfig{}, source{}, err
 		}
 	}
