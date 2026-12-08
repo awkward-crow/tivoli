@@ -145,6 +145,12 @@ tivoli -repos ~/my-site/repos -out ~/my-site/site
 The directories default to `repos/` and `site/` relative to the working directory if no
 flags are given. Output goes to the `site/` directory.
 
+The page title defaults to "Projects"; set it with `-title`:
+
+```sh
+tivoli -title "My projects"
+```
+
 Images in `site/img/` that no repo uses any more (e.g. after removing or
 renaming a repo) are listed after each build but left in place. Add `-prune` to
 delete them:

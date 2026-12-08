@@ -49,7 +49,7 @@ func TestRunNoImageURLWhenCopyFails(t *testing.T) {
 	out := t.TempDir()
 	// Make the image destination a directory so the copy fails.
 	mustMkdirAll(t, filepath.Join(out, "img", "proj.png"), 0o755)
-	if err := run(base, out, false); err != nil {
+	if err := run(base, out, "Projects", false); err != nil {
 		t.Fatal(err)
 	}
 	html, _ := os.ReadFile(filepath.Join(out, "index.html"))
@@ -64,11 +64,14 @@ func TestRunDescriptionsAsTemplates(t *testing.T) {
 	mustWrite(t, filepath.Join(base, "a", "desc.md"), []byte("hello **world**"), 0o644)
 	writeRepo(t, base, "b", "")
 	out := t.TempDir()
-	if err := run(base, out, false); err != nil {
+	if err := run(base, out, "My <Work>", false); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(filepath.Join(out, "index.html"))
 	html := string(b)
+	if !strings.Contains(html, "<title>My &lt;Work&gt;</title>") {
+		t.Errorf("page title not set from -title")
+	}
 	if strings.Contains(html, "descData") {
 		t.Errorf("index.html still has the descData global")
 	}

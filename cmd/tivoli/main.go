@@ -16,20 +16,21 @@ func main() {
 	reposDir := flag.String("repos", "repos", "directory of repo configs")
 	outDir := flag.String("out", "site", "output directory")
 	prune := flag.Bool("prune", false, "delete images in DIR/img that no repo uses (default: only list them)")
+	title := flag.String("title", "Projects", "page title")
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: tivoli [-repos DIR] [-out DIR] [-prune]\n\n")
+		fmt.Fprintf(os.Stderr, "usage: tivoli [-repos DIR] [-out DIR] [-title TEXT] [-prune]\n\n")
 		fmt.Fprintf(os.Stderr, "Generates a single-page carousel site from a directory of repo configs.\n\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
 
-	if err := run(*reposDir, *outDir, *prune); err != nil {
+	if err := run(*reposDir, *outDir, *title, *prune); err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-func run(reposDir, outDir string, prune bool) error {
+func run(reposDir, outDir, title string, prune bool) error {
 	repos, err := loadRepos(reposDir)
 	// Remove remote clones however the build ends.
 	defer func() {
@@ -77,7 +78,7 @@ func run(reposDir, outDir string, prune bool) error {
 	if err != nil {
 		return fmt.Errorf("creating index.html: %w", err)
 	}
-	data := TemplateData{Repos: repos}
+	data := TemplateData{Title: title, Repos: repos}
 	if err := tmpl.Execute(f, data); err != nil {
 		_ = f.Close()
 		return fmt.Errorf("rendering template: %w", err)

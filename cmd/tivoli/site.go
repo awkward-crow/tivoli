@@ -14,6 +14,7 @@ import (
 
 // TemplateData is the top-level value passed to index.html.tmpl.
 type TemplateData struct {
+	Title string
 	Repos []Repo
 }
 
