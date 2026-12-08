@@ -2,7 +2,6 @@ package main
 
 import (
 	"embed"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"html/template"
@@ -69,16 +68,6 @@ func run(reposDir, outDir string, prune bool) error {
 		return fmt.Errorf("copying static files: %w", err)
 	}
 
-	// Build per-slide JSON blob for carousel.js.
-	items := make([]descItem, len(repos))
-	for i, r := range repos {
-		items[i] = descItem{FG: r.DescFG, BG: r.DescBG, HTML: string(r.DescHTML)}
-	}
-	descJSONBytes, err := json.Marshal(items)
-	if err != nil {
-		return fmt.Errorf("marshaling desc data: %w", err)
-	}
-
 	tmpl, err := template.New("index.html.tmpl").ParseFS(assets, "templates/index.html.tmpl")
 	if err != nil {
 		return fmt.Errorf("parsing template: %w", err)
@@ -88,10 +77,7 @@ func run(reposDir, outDir string, prune bool) error {
 	if err != nil {
 		return fmt.Errorf("creating index.html: %w", err)
 	}
-	data := TemplateData{
-		Repos:    repos,
-		DescJSON: template.JS(descJSONBytes),
-	}
+	data := TemplateData{Repos: repos}
 	if err := tmpl.Execute(f, data); err != nil {
 		_ = f.Close()
 		return fmt.Errorf("rendering template: %w", err)

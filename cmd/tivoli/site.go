@@ -3,7 +3,6 @@ package main
 import (
 	"embed"
 	"fmt"
-	"html/template"
 	"io"
 	"io/fs"
 	"os"
@@ -13,17 +12,9 @@ import (
 
 // ── Template data ────────────────────────────────────────────────────────────
 
-// descItem is per-slide description data embedded as JSON for carousel.js.
-type descItem struct {
-	FG   string `json:"fg"`
-	BG   string `json:"bg"`
-	HTML string `json:"html"`
-}
-
 // TemplateData is the top-level value passed to index.html.tmpl.
 type TemplateData struct {
-	Repos    []Repo
-	DescJSON template.JS
+	Repos []Repo
 }
 
 // ── Output files ─────────────────────────────────────────────────────────────

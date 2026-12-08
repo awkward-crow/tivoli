@@ -57,3 +57,28 @@ func TestRunNoImageURLWhenCopyFails(t *testing.T) {
 		t.Errorf("index.html has a background url despite failed copy")
 	}
 }
+
+func TestRunDescriptionsAsTemplates(t *testing.T) {
+	base := t.TempDir()
+	writeRepo(t, base, "a", "  text: ./desc.md\n")
+	mustWrite(t, filepath.Join(base, "a", "desc.md"), []byte("hello **world**"), 0o644)
+	writeRepo(t, base, "b", "")
+	out := t.TempDir()
+	if err := run(base, out, false); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(filepath.Join(out, "index.html"))
+	html := string(b)
+	if strings.Contains(html, "descData") {
+		t.Errorf("index.html still has the descData global")
+	}
+	if n := strings.Count(html, `<template class="desc-src"`); n != 2 {
+		t.Errorf("got %d desc-src templates, want 2", n)
+	}
+	if !strings.Contains(html, "<strong>world</strong>") {
+		t.Errorf("description HTML missing from index.html")
+	}
+	if !strings.Contains(html, `"></template>`) {
+		t.Errorf("repo without a description should get an empty template")
+	}
+}

@@ -13,6 +13,8 @@
   const dots = dotContainer ? Array.from(dotContainer.querySelectorAll('.dot')) : [];
   const descPanel = document.getElementById('desc');
   const scrollHint = document.getElementById('scroll-hint');
+  // Per-slide descriptions, rendered server-side into inert <template>s.
+  const descSrcs = Array.from(document.querySelectorAll('template.desc-src'));
 
   let current = 0;
   let scrolledPast = false;
@@ -29,8 +31,9 @@
   }
 
   function syncScrollHint() {
-    if (!scrollHint || !window.descData) return;
-    const hasDesc = !!(window.descData[current] && window.descData[current].html);
+    if (!scrollHint) return;
+    const src = descSrcs[current];
+    const hasDesc = !!(src && src.content.hasChildNodes());
     scrollHint.classList.toggle('scroll-hint--visible', hasDesc && !scrolledPast);
   }
 
@@ -71,15 +74,14 @@
   }
 
   function updateDesc(idx) {
-    if (!descPanel || !window.descData) return;
-    const d = window.descData[idx];
-    if (!d) return;
-    descPanel.innerHTML = d.html || '';
-    descPanel.style.color = d.fg || '';
+    const src = descSrcs[idx];
+    if (!descPanel || !src) return;
+    descPanel.replaceChildren(src.content.cloneNode(true));
+    descPanel.style.color = src.dataset.fg || '';
     // Extend the description background across the full page width by
     // setting it on both the panel and body (carousel has its own bg).
-    descPanel.style.backgroundColor = d.bg || '';
-    document.body.style.backgroundColor = d.bg || '#0d0d0f';
+    descPanel.style.backgroundColor = src.dataset.bg || '';
+    document.body.style.backgroundColor = src.dataset.bg || '#0d0d0f';
     syncScrollHint();
   }
 

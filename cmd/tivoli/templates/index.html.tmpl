@@ -43,7 +43,9 @@
 
   <div class="desc-panel" id="desc"></div>
 
-  <script>var descData = {{.DescJSON}};</script>
+  {{/* One inert <template> per slide; carousel.js clones the active one into #desc. */}}
+  {{range .Repos}}<template class="desc-src" data-fg="{{.DescFG}}" data-bg="{{.DescBG}}">{{.DescHTML}}</template>
+  {{end}}
   <script src="carousel.js"></script>
 </body>
 </html>
