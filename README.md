@@ -59,8 +59,8 @@ theme: dark           # optional — dark (default) or light; controls arrow/dot
 
 description:
   text: ./description.md   # optional — Markdown file shown below the slide
-  fg: 0x222222             # required
-  bg: 0xf0f0f2             # required
+  fg: 0x222222             # required with text
+  bg: 0xf0f0f2             # required with text
 ```
 
 Colors use `0xRRGGBB` or `0xRRGGBBAA` notation (no quotes needed). `#RRGGBB` also

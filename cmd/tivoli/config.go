@@ -63,9 +63,9 @@ func (s textStyle) css() template.CSS {
 }
 
 type descCfg struct {
-	Text string `yaml:"text"` // path to .md file (required)
-	FG   Color  `yaml:"fg"`   // required
-	BG   Color  `yaml:"bg"`   // required
+	Text string `yaml:"text"` // path to .md file (optional)
+	FG   Color  `yaml:"fg"`   // required when text is set
+	BG   Color  `yaml:"bg"`   // required when text is set
 }
 
 // imageCfg accepts either a plain path string or a mapping with path/size/position.
@@ -135,8 +135,8 @@ func validateConfig(cfg rawConfig) error {
 	if cfg.URL == "" {
 		return fmt.Errorf("config.yaml: url is required")
 	}
-	if cfg.Desc.FG == "" || cfg.Desc.BG == "" {
-		return fmt.Errorf("config.yaml: description.fg and description.bg are required")
+	if strings.TrimSpace(cfg.Desc.Text) != "" && (cfg.Desc.FG == "" || cfg.Desc.BG == "") {
+		return fmt.Errorf("config.yaml: description.fg and description.bg are required with description.text")
 	}
 	cssFields := []struct{ field, value string }{
 		{"description.fg", string(cfg.Desc.FG)},

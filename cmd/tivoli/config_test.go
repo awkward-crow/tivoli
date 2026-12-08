@@ -31,6 +31,23 @@ func TestColorUnmarshal(t *testing.T) {
 	}
 }
 
+func TestValidateConfigDescColors(t *testing.T) {
+	base := rawConfig{Title: textCfg{Text: "t"}, URL: "https://example.com"}
+
+	if err := validateConfig(base); err != nil {
+		t.Errorf("no description: %v", err)
+	}
+	withText := base
+	withText.Desc.Text = "./d.md"
+	if err := validateConfig(withText); err == nil {
+		t.Errorf("description.text without fg/bg: no error")
+	}
+	withText.Desc.FG, withText.Desc.BG = "#000000", "#ffffff"
+	if err := validateConfig(withText); err != nil {
+		t.Errorf("description with colours: %v", err)
+	}
+}
+
 func TestImageCfgPlainString(t *testing.T) {
 	var s struct {
 		Image imageCfg `yaml:"image"`
